@@ -20883,8 +20883,11 @@ bool Gta4NativeGraphicsSystem::PrepareFrameTextures(VkCommandBuffer command_buff
   uint32_t resolve_count = 0;
   uint32_t depth_handoff_count = 0;
   std::unordered_set<uint64_t> packed_alias_generations;
-  std::vector<NativeCommand*> texture_commands;
+  // Reuse the recorder-owned pointer list instead of allocating it every frame.
+  std::vector<NativeCommand*>& texture_commands = texture_command_scratch_;
+  texture_commands.clear();
   texture_commands.reserve(current_frame_.size());
+  const auto clear_texture_commands = MakeScopeExit([&] { texture_commands.clear(); });
   // The worker counted these while assembling; temporal prefilter draws are
   // added later on this thread, so frames with temporal output still walk.
   const bool use_assembled_counts = pipelined_recording_ && frame_constant_bound_.valid &&

@@ -2150,6 +2150,8 @@ class Gta4NativeGraphicsSystem final : public system::IGraphicsSystem {
   std::array<ConstantUploadHashMemo, 2> constant_upload_hash_memo_{};
   std::shared_ptr<const NativePipelineState> SnapshotPipeline(const NativeCommand&, bool);
   NativeOwnedCommands<NativeCommand> current_frame_;
+  // Recorder-thread scratch list; retain its allocation across frame recordings.
+  std::vector<NativeCommand*> texture_command_scratch_;
   DirtyStateDelta producer_dirty_delta_;     // command_capture_mutex_
   struct CapacityPointerHash {
     size_t operator()(uintptr_t value) const noexcept { return size_t(NativeMixHash(value)); }
