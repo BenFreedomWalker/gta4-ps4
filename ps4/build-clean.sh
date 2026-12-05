@@ -6,7 +6,13 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 sdk="${PS4_SDK_BUNDLE:-$HOME/ps4-gladius/sdk/orbis-sdk-v1}"
 build_dir="${PS4_BUILD_DIR:-$HOME/codex_scratch/gta4-ps4-clean/build}"
 jobs="${PS4_BUILD_JOBS:-1}"
-dxc_root="${PS4_DXC_ROOT:-$HOME/codex_scratch/gta4-ps4-deps/dxc}"
+if [[ -n "${PS4_DXC_ROOT:-}" ]]; then
+  dxc_root="$PS4_DXC_ROOT"
+elif [[ "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]]; then
+  dxc_root="$HOME/codex_scratch/gta4-ps4-deps/dxc-win/extracted"
+else
+  dxc_root="$HOME/codex_scratch/gta4-ps4-deps/dxc"
+fi
 
 [[ -f "$sdk/toolchain/orbis-sdk.cmake" ]] || { echo "Missing SDK bundle: $sdk" >&2; exit 1; }
 expected_bundle=b86155980a3f47d48f2dec7b55559afc41dcb6039020358ec001f5a0b6ec5639
@@ -17,16 +23,40 @@ command -v cmake >/dev/null
 command -v ninja >/dev/null
 command -v nasm >/dev/null
 command -v curl >/dev/null
-for spec in \
-  'bin/dxc 3dfc856b76291ffc7e45e21fd37ab80e85b34101de76a03253df6608785c92a0' \
-  'lib/libdxcompiler.so d40e4a7b3b46490313f4bfd08101946483a673831b3ea65c93d746de1c2f9216' \
-  'lib/libdxil.so 730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c'; do
-  read -r relative expected <<< "$spec"
-  [[ -f "$dxc_root/$relative" ]] || { echo "Missing DXC input: $dxc_root/$relative" >&2; exit 1; }
-  [[ "$(sha256sum "$dxc_root/$relative" | cut -d' ' -f1)" == "$expected" ]] || {
-    echo "Unexpected DXC input: $dxc_root/$relative" >&2; exit 1;
+dxc_executable=""
+dxc_library_path=""
+if [[ -f "$dxc_root/bin/x64/dxc.exe" ]]; then
+  # Windows DXC release layout: keep the executable and both runtime DLLs together.
+  dxc_executable="$dxc_root/bin/x64/dxc.exe"
+  dxc_library_path="$dxc_root/bin/x64"
+  for name in dxcompiler.dll dxil.dll; do
+    [[ -f "$dxc_library_path/$name" ]] || {
+      echo "Missing Windows DXC runtime: $dxc_library_path/$name" >&2
+      exit 1
+    }
+  done
+  "$dxc_executable" --version | grep -Fq '1.9.2609.5' || {
+    echo "Unexpected Windows DXC version: $dxc_executable" >&2
+    exit 1
   }
-done
+elif [[ -f "$dxc_root/bin/dxc" ]]; then
+  # Linux DXC release layout, verified against the pinned binaries.
+  for spec in \
+    'bin/dxc 3dfc856b76291ffc7e45e21fd37ab80e85b34101de76a03253df6608785c92a0' \
+    'lib/libdxcompiler.so d40e4a7b3b46490313f4bfd08101946483a673831b3ea65c93d746de1c2f9216' \
+    'lib/libdxil.so 730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c'; do
+    read -r relative expected <<< "$spec"
+    [[ -f "$dxc_root/$relative" ]] || { echo "Missing DXC input: $dxc_root/$relative" >&2; exit 1; }
+    [[ "$(sha256sum "$dxc_root/$relative" | cut -d' ' -f1)" == "$expected" ]] || {
+      echo "Unexpected DXC input: $dxc_root/$relative" >&2; exit 1;
+    }
+  done
+  dxc_executable="$dxc_root/bin/dxc"
+  dxc_library_path="$dxc_root/lib"
+else
+  echo "Missing DXC executable: expected $dxc_root/bin/x64/dxc.exe or $dxc_root/bin/dxc" >&2
+  exit 1
+fi
 export TMPDIR="${PS4_TMP_DIR:-$build_dir/tmp}"
 mkdir -p "$TMPDIR"
 
@@ -77,8 +107,8 @@ cmake -S "$repo/ps4" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE="$sdk/toolchain/orbis-sdk.cmake" \
   -DPS4_ZLIB_INCLUDE_DIR="$zlib_root" \
   '-DCMAKE_ASM_COMPILE_OBJECT=<CMAKE_ASM_COMPILER> <DEFINES> <INCLUDES> <FLAGS> -c <SOURCE> -o <OBJECT>' \
-  -DGTA4_NATIVE_DXC_EXECUTABLE="$dxc_root/bin/dxc" \
-  -DGTA4_NATIVE_DXC_LIBRARY_PATH="$dxc_root/lib"
+  -DGTA4_NATIVE_DXC_EXECUTABLE="$dxc_executable" \
+  -DGTA4_NATIVE_DXC_LIBRARY_PATH="$dxc_library_path"
 cmake --build "$build_dir" --target gta4 --parallel "$jobs"
 
 eboot="$build_dir/glue/gta4-recomp/eboot.bin"
